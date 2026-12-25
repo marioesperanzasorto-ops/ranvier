@@ -21,6 +21,7 @@ beforeEach(async () => {
   for (const pagina of await entorno.navegador.pages()) {
     if (!pagina.url().startsWith('about:')) await pagina.close().catch(() => {});
   }
+  await (await entorno.fondo()).evaluate(() => chrome.storage.session.clear());
 });
 
 /** Abre una página de prueba en una pestaña nueva. */
@@ -83,7 +84,8 @@ test('un artículo con citation_*: llega a Mielina en CSL-JSON, con la direcció
   assert.equal(ref.volume, '4');
   assert.equal(ref.issue, '1');
   assert.equal(ref.page, '10-22');
-  assert.deepEqual(ref.issued, { 'date-parts': [['2024', 3, 15]] });
+  // El año, como número o como texto: Zotero da los dos, y Mielina los acepta
+  assert.deepEqual(ref.issued['date-parts'][0].map(Number), [2024, 3, 15]);
   assert.equal(ref.URL, `${entorno.servidores.paginas}/articulo.html`);
   assert.ok(ref.accessed?.['date-parts'], 'la fecha de consulta');
 
@@ -198,7 +200,7 @@ test('si un traductor pide datos a otro sitio sin CORS y no hay permiso: la vent
   const ventana = await entorno.hacerClic(pagina);
   const texto = await hasta(async () => {
     const t = await textoDeLaVentana(ventana);
-    return t.includes('Falta un permiso') && t;
+    return t.includes('Hace falta un permiso') && t;
   }, { que: 'el aviso del permiso' });
   assert.match(texto, /trae los datos de la referencia de otro sitio \(127\.0\.0\.1\)/);
   assert.match(texto, /Se pide una sola vez/);
@@ -229,4 +231,112 @@ test('el puente solo está en la biblioteca de Mielina', async () => {
   await otra.goto(`${entorno.servidores.mielina}/otra`);
   assert.equal((await otra.mainFrame().extensionRealms()).length, 0);
   await otra.close();
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Lo que fallaba en la 1.0.0 (25-12-2026): cada una de estas pruebas reproduce una referencia que se perdía
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Cambia cómo se comporta la Mielina falsa durante una prueba. */
+async function conMielina(modo, prueba) {
+  entorno.servidores.estado.modo = modo;
+  try {
+    await prueba();
+  } finally {
+    entorno.servidores.estado.modo = 'guardar';
+  }
+}
+const esperarTexto = (ventana, parte) => hasta(async () => {
+  const t = await textoDeLaVentana(ventana);
+  return t.includes(parte) && t;
+}, { que: `«${parte}» en la ventana` });
+const titulosEn = (mielina) => mielina.evaluate(() => window.recibidos.flatMap((m) => m.referencias.map((r) => r.title)));
+
+test('un conjunto de datos llega, con su tipo (el esquema de antes no lo conocía)', async () => {
+  await entorno.hacerClic(await abrir('datos.html'));
+  const { recibidos } = await loQueRecibioMielina();
+  assert.equal(recibidos[0].referencias[0].type, 'dataset');
+  assert.equal(recibidos[0].referencias[0].title, 'Lluvias medidas a mano');
+});
+
+test('una página que se arma después de cargar: se lee otra vez y la referencia llega', async () => {
+  await entorno.hacerClic(await abrir('lenta.html'));
+  const { recibidos } = await loQueRecibioMielina();
+  const ref = recibidos[0].referencias[0];
+  assert.equal(ref.title, 'Los caminos del agua');
+  assert.equal(ref['container-title'], 'Boletín Inventado de Ecología');
+});
+
+test('una página de error no es una referencia, y se explica', async () => {
+  const ventana = await entorno.hacerClic(await abrir('no-existe.html'));
+  assert.match(await esperarTexto(ventana, 'no se abrió bien'), /un error \(404\)/);
+  assert.equal(await entorno.pestanaDeMielina(), null);
+});
+
+test('en la propia Mielina, se dice qué hacer', async () => {
+  const biblioteca = await entorno.navegador.newPage();
+  await biblioteca.goto(`${entorno.servidores.mielina}/biblioteca`);
+  await esperarTexto(await entorno.hacerClic(biblioteca), 'Ya estás en Mielina');
+});
+
+test('sin permiso para el otro sitio, pero con la referencia completa en la página: se manda sin pedir nada', async () => {
+  await entorno.hacerClic(await abrir('unapi-de-otro-sitio-con-cita.html'));
+  const { recibidos } = await loQueRecibioMielina();
+  assert.equal(recibidos[0].referencias[0].title, 'Los caminos del agua');
+});
+
+test('si la ventana se cierra a mitad, Ranvier termina solo; y si falla, lo dice el botón', async () => {
+  const cerrarAMitad = async (nombre) => {
+    const pagina = await abrir(nombre);
+    const ventana = await entorno.hacerClic(pagina);
+    await esperarTexto(ventana, 'Esperando a que');
+    await ventana.close();
+    return pagina;
+  };
+  await cerrarAMitad('lenta.html');
+  const { recibidos } = await loQueRecibioMielina();
+  assert.equal(recibidos[0].referencias[0].title, 'Los caminos del agua');
+
+  const vacia = await cerrarAMitad('vacia.html');
+  const { titulo } = await hasta(async () => {
+    const i = await insignia(vacia);
+    return i.texto === '!' && i;
+  }, { que: 'el aviso en el botón' });
+  assert.match(titulo, /^No encontré una referencia aquí\./);
+});
+
+test('dos seguidas: la segunda espera a que el estudiante termine con la primera, y no se pierde', async () => {
+  await conMielina('a-mano', async () => {
+    await entorno.hacerClic(await abrir('articulo.html'));
+    const { mielina } = await loQueRecibioMielina();
+    await entorno.hacerClic(await abrir('otro-articulo.html'));
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.deepEqual(await titulosEn(mielina), ['El huerto escolar como laboratorio']);
+    await mielina.evaluate(() => window.responder());
+    await hasta(async () => (await titulosEn(mielina)).length === 2, { que: 'la segunda' });
+    assert.deepEqual(await titulosEn(mielina), ['El huerto escolar como laboratorio', 'Los caminos del agua']);
+  });
+});
+
+test('sin haber entrado: espera, y llega al entrar en esa pestaña o en otra', async () => {
+  for (const enOtra of [false, true]) {
+    let mielina;
+    await conMielina('sin-sesion', async () => {
+      await entorno.hacerClic(await abrir('articulo.html'));
+      mielina = await hasta(() => entorno.pestanaDeMielina(), { que: 'la pestaña de Mielina' });
+      await new Promise((r) => setTimeout(r, 1200));
+      assert.deepEqual(await titulosEn(mielina), []);
+    });
+    // Entra con su cuenta: Mielina vuelve a cargar, ahora lista
+    if (enOtra) {
+      await mielina.close();
+      mielina = await entorno.navegador.newPage();
+      await mielina.goto(`${entorno.servidores.mielina}/biblioteca`);
+    } else {
+      await mielina.reload();
+    }
+    await hasta(async () => (await titulosEn(mielina)).length === 1, { que: 'la referencia que esperaba' });
+    await hasta(async () => (await insignia(mielina)).texto === '1', { que: 'la respuesta' });
+    await mielina.close();
+  }
 });

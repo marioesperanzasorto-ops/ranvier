@@ -78,9 +78,9 @@ usan para evaluar créditos ni préstamos.
 
 ## Notas para quien revisa
 
-> Ranvier entrega las referencias a Mielina (mielinapp.com), que pide una cuenta de la Universidad de El Salvador. Para
-> probar la lectura sin cuenta: abre la página de un artículo con metadatos (por ejemplo, uno de SciELO) y haz clic en
-> Ranvier; se abre mielinapp.com/biblioteca con la referencia lista para que el estudiante la revise. El código y sus
+> Ranvier entrega las referencias a Mielina (mielinapp.com), donde se entra con una cuenta de Google y un plan. Para
+> probar la lectura sin cuenta: abre la página de un artículo con metadatos (por ejemplo, uno de PLOS ONE) y haz clic en
+> Ranvier; se abre mielinapp.com/biblioteca, que pide entrar, y la referencia espera ahí una hora. El código y sus
 > pruebas (con una Mielina de prueba) están en github.com/marioesperanzasorto-ops/ranvier.
 
 ## Cómo publicar

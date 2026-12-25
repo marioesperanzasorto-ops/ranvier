@@ -41,9 +41,9 @@ Esas peticiones van solo a los sitios que tienen los datos de la referencia, y s
 
 ## Qué guarda
 
-- Mientras Mielina no responde, la referencia que va a entrar, en el almacenamiento de la sesión del navegador. Se borra
-  cuando Mielina responde, a los 15 minutos o al cerrar el navegador.
-- La última respuesta de Mielina (cuántas se guardaron), en el mismo almacenamiento de la sesión.
+- Mientras Mielina no responde, las referencias que van a entrar, en el almacenamiento de la sesión del navegador. Cada una
+  se borra cuando Mielina responde, a la hora o al cerrar el navegador.
+- Si hace falta un permiso, qué página lo pidió, para seguir con ella al darlo. Se borra al usarlo o al cerrar el navegador.
 - Nada más: ni estadísticas, ni identificadores, ni registros de uso.
 
 ## Lo que no hace

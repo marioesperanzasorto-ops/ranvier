@@ -3,6 +3,10 @@
  *
  * La conversión a CSL-JSON (`src/comun/cslJson.js`), con la de Zotero y los mismos datos que van en el paquete. Lo que
  * sale es lo que recibe Mielina (`docs/contrato-del-recolector.md`). Los datos son inventados.
+ *
+ * El 25-12-2026 (1.0.1) se corrigieron dos cosas: el año sale como número, porque las utilidades nuevas de Zotero lo dan
+ * así (es lo que pide CSL); y un tipo desconocido ya no se descarta, sino que va como documento: descartarlo escondió que
+ * los preprints no llegaban.
  */
 
 import test from 'node:test';
@@ -49,7 +53,7 @@ test('un artículo de revista: tipo, autores, revista, fecha, páginas y DOI', (
       { family: 'Campos', given: 'Elena' },
       { family: 'Rivas Quintanilla', given: 'Tomás' },
     ],
-    issued: { 'date-parts': [['2024', 3, 15]] },
+    issued: { 'date-parts': [[2024, 3, 15]] },
   });
 });
 
@@ -74,7 +78,7 @@ test('un libro: editorial, lugar, edición, solo el primer ISBN y los editores',
   assert.equal(csl.ISBN, '978-0-00-000000-2');
   assert.deepEqual(csl.author, [{ family: 'Herrera', given: 'Julio' }]);
   assert.deepEqual(csl.editor, [{ family: 'Linares', given: 'Rosa' }]);
-  assert.deepEqual(csl.issued, { 'date-parts': [['2018']] });
+  assert.deepEqual(csl.issued, { 'date-parts': [[2018]] });
 });
 
 test('un autor institucional (un solo campo) va como literal', () => {
@@ -108,15 +112,38 @@ test('sin lo vacío y sin «id» (no hay biblioteca de Zotero)', () => {
   assert.equal('id' in csl, false);
 });
 
-test('las notas, los adjuntos y los tipos desconocidos no son referencias', () => {
+test('las notas y los adjuntos no son referencias; un tipo desconocido va como documento', () => {
   const referencias = aCslJson([
     { itemType: 'note', note: 'Una nota' },
     { itemType: 'attachment', title: 'Un PDF' },
     { itemType: 'tipoQueNoExiste', title: 'Raro' },
     null,
+    { itemType: 'book' },
     { itemType: 'book', title: 'Un libro inventado' },
   ], AHORA);
-  assert.deepEqual(referencias, [{ type: 'book', title: 'Un libro inventado' }]);
+  assert.deepEqual(referencias, [{ type: 'document', title: 'Raro' }, { type: 'book', title: 'Un libro inventado' }]);
+});
+
+test('un video, un pódcast y la radio dicen qué son en «genre»; una película y lo que ya lo decía, no cambian', () => {
+  const genero = (elemento) => elementoACslJson({ title: 'Algo', ...elemento }, AHORA).genre;
+  assert.equal(genero({ itemType: 'videoRecording' }), 'video');
+  assert.equal(genero({ itemType: 'podcast' }), 'podcast');
+  assert.equal(genero({ itemType: 'radioBroadcast' }), 'radio');
+  assert.equal(genero({ itemType: 'film' }), undefined);
+  assert.equal(genero({ itemType: 'film', genre: 'Documental' }), 'Documental');
+});
+
+test('un dato que la conversión no espera no se lleva la referencia', () => {
+  // El año como número: así lo dan algunos traductores
+  assert.deepEqual(elementoACslJson({ itemType: 'magazineArticle', title: 'Mapas a mano', date: 2022 }, AHORA).issued, { 'date-parts': [[2022]] });
+  // Algo que la hace fallar: va lo indispensable
+  const csl = elementoACslJson({
+    itemType: 'journalArticle', title: 'Las abejas del bosque seco', date: { raro: true },
+    creators: [{ firstName: 'Marisol', lastName: 'Ortiz', creatorType: 'author' }], url: 'https://ejemplo.edu/abejas',
+  }, AHORA);
+  assert.equal(csl.title, 'Las abejas del bosque seco');
+  assert.deepEqual(csl.author, [{ family: 'Ortiz', given: 'Marisol' }]);
+  assert.equal(csl.URL, 'https://ejemplo.edu/abejas');
 });
 
 test('el orden de la lista se mantiene', () => {

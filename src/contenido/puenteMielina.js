@@ -7,67 +7,72 @@
 
 /**
  * El puente en la biblioteca de Mielina (`/biblioteca`; el manifiesto lo pone solo ahí). Sigue el contrato
- * (`comun/contrato.js`): espera que la página avise que está lista (`mielina/lista`), le manda las referencias
- * (`mielina/referencias`, en la misma ventana y al mismo origen) y le pasa al fondo de la extensión la respuesta
+ * (`comun/contrato.js`): espera que la página avise que está lista (`mielina/lista`), le pide al fondo de la extensión
+ * los envíos que haya, se los manda (`mielina/referencias`, en la misma ventana y al mismo origen) y le pasa la respuesta
  * (`mielina/recibidas`). No lee nada más de la página.
+ *
+ * Los envíos van de uno en uno (1.0.1): el siguiente espera a que Mielina responda el anterior, porque sus mensajes no
+ * dicen a cuál responden. Hasta la 1.0.0 había lugar para uno solo, y el segundo borraba al primero.
  */
 (() => {
   const C = globalThis.RanvierContrato;
-  /** Si la página ya avisó que está lista. */
+  /** Si la página ya avisó que está lista: antes (sin haber entrado, o cargando) no recibe nada. */
   let vistaLista = false;
-  /** El envío que falta entregar: `{ id, referencias, pagina }`. */
-  let envio = null;
-  /** Si el envío ya se le mandó a la página (desde el último aviso de que está lista). */
-  let mandado = false;
+  /** Los envíos que esperan su turno: `{ id, referencias, pagina }`. */
+  const fila = [];
+  /** El que se le mandó a la página y todavía no responde. */
+  let enCurso = null;
 
   function alFondo(mensaje) {
     try {
-      chrome.runtime.sendMessage(mensaje).catch(() => {});
+      return chrome.runtime.sendMessage(mensaje).catch(() => null);
     } catch {
       // La extensión se actualizó o se quitó: este puente ya no sirve
+      return Promise.resolve(null);
     }
   }
 
-  function mandar() {
-    if (!envio || !vistaLista) return;
-    window.postMessage(C.mensajeDeReferencias(envio.referencias, envio.pagina), window.location.origin);
-    mandado = true;
+  function mandarElSiguiente() {
+    if (!vistaLista || enCurso || !fila.length) return;
+    enCurso = fila.shift();
+    alFondo({ tipo: 'ranvier/mostrado', id: enCurso.id });
+    window.postMessage(C.mensajeDeReferencias(enCurso.referencias, enCurso.pagina), window.location.origin);
+  }
+
+  function poner(envio) {
+    if (!envio?.id || enCurso?.id === envio.id || fila.some((e) => e.id === envio.id)) return;
+    fila.push(envio);
   }
 
   window.addEventListener('message', (evento) => {
     if (evento.source !== window || evento.origin !== window.location.origin) return;
     if (C.esLista(evento.data)) {
-      // Si la página vuelve a avisar (por ejemplo, después de entrar otra vez), lo pendiente se manda de nuevo
       vistaLista = true;
-      mandado = false;
-      mandar();
+      // Si la página vuelve a avisar (por ejemplo, después de entrar otra vez), lo que no respondió se manda de nuevo
+      if (enCurso) fila.unshift(enCurso);
+      enCurso = null;
+      mandarElSiguiente();
+      alFondo({ tipo: 'ranvier/pedirEnvios' }).then((respuesta) => {
+        for (const envio of respuesta?.envios || []) poner(envio);
+        mandarElSiguiente();
+      });
       return;
     }
     const resultado = C.leerRecibidas(evento.data);
-    if (!resultado || !envio || !mandado) return;
-    alFondo({ tipo: 'ranvier/recibidas', id: envio.id, resultado });
-    envio = null;
-    mandado = false;
+    if (!resultado || !enCurso) return;
+    alFondo({ tipo: 'ranvier/recibidas', id: enCurso.id, resultado });
+    enCurso = null;
+    mandarElSiguiente();
   });
 
   chrome.runtime.onMessage.addListener((mensaje, remitente, responder) => {
     if (remitente.id !== chrome.runtime.id || mensaje?.tipo !== 'ranvier/entregar' || !mensaje.envio) return false;
-    envio = mensaje.envio;
-    mandado = false;
-    mandar();
+    // Si la página no está lista, el envío se queda en el fondo: se pide cuando lo esté
+    if (vistaLista) {
+      poner(mensaje.envio);
+      mandarElSiguiente();
+    }
     responder({ recibido: true, vistaLista });
     return false;
   });
-
-  // Al cargar, por si el envío es para esta pestaña (se abrió para eso)
-  try {
-    chrome.runtime.sendMessage({ tipo: 'ranvier/pedirEnvio' }).then((respuesta) => {
-      if (respuesta?.envio && !envio) {
-        envio = respuesta.envio;
-        mandar();
-      }
-    }, () => {});
-  } catch {
-    // Sin extensión
-  }
 })();

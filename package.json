@@ -1,6 +1,6 @@
 {
   "name": "ranvier",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Ranvier (Mielina): saca la referencia de la página que lees y la manda a tu biblioteca de Mielina. Usa los traductores de Zotero.",
   "license": "AGPL-3.0-or-later",

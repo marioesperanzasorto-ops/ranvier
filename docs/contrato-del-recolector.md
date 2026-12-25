@@ -62,11 +62,17 @@ resumen (`abstract`) y las palabras clave (`keyword`) no se guardan.
    { "tipo": "mielina/recibidas", "version": 1, "guardadas": 1, "yaEstaban": 0, "omitidas": 0 }
    ```
 
-   Si el estudiante cancela, o si ya había otra ventana abierta, responde:
+   Si el estudiante cancela, responde:
 
    ```json
    { "tipo": "mielina/recibidas", "version": 1, "cancelado": true }
    ```
+
+5. Si la biblioteca tiene otra ventana abierta, las referencias esperan y se muestran al cerrarla (hasta diciembre de 2026
+   se respondía `cancelado`). Mielina responde una vez por mensaje, en el orden en que llegaron. Como la respuesta no dice
+   a cuál corresponde, conviene mandar el siguiente al recibir la del anterior.
+
+Sin la sesión abierta, la página no avisa que está lista. El recolector guarda las referencias y las manda cuando avise.
 
 ## Lo que Mielina acepta
 

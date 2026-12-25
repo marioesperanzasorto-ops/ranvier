@@ -14,6 +14,8 @@
 export const MIELINA = 'https://mielinapp.com';
 /** Los orígenes donde se busca una pestaña de la biblioteca (el manifiesto pone el puente en todos). */
 export const MIELINAS = ['https://mielinapp.com'];
+/** Si una dirección es de la propia Mielina: ahí no hay ninguna referencia que sacar. */
+export const esMielina = (url) => MIELINAS.some((origen) => url === origen || String(url).startsWith(`${origen}/`));
 /** El código fuente de Ranvier. */
 export const REPOSITORIO = 'https://github.com/marioesperanzasorto-ops/ranvier';
 /** El permiso opcional de sitios, que se pide una sola vez (`optional_host_permissions` del manifiesto). */

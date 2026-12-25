@@ -47,7 +47,7 @@ Corporation for Digital Scholarship). Cada uno dice en su cabecera que se modifi
 - src/fueraDePantalla/fueraDePantalla.js: de src/browserExt/offscreen/offscreen.js y
   src/browserExt/translateHost/translateHostFrameManager.js (modificado el 04-11-2026).
 - src/fueraDePantalla/fueraDePantalla.html: de src/browserExt/offscreen/offscreen.html (modificado el 04-11-2026).
-- src/contenido/leerPagina.js: de src/browserExt/inject/remoteTranslate.js (modificado el 04-11-2026).
+- src/contenido/leerPagina.js: de src/browserExt/inject/remoteTranslate.js (modificado el 04-11-2026 y el 25-12-2026).
 
 Del conector de Zotero se quitó todo lo que no sirve para leer una referencia y pasarla a CSL-JSON: guardar en Zotero
 (la aplicación y la API, con OAuth), Google Docs, los proxies, SingleFile y las capturas, los adjuntos y los PDF, las

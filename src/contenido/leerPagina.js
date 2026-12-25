@@ -25,10 +25,11 @@
 */
 
 /*
- * MODIFICADO para Ranvier (Mielina) por Mario Esperanza, el 04-11-2026. Se basa en `serializeDocument` de
- * `src/browserExt/inject/remoteTranslate.js` de zotero/zotero-connectors (commit e942336).
+ * MODIFICADO para Ranvier (Mielina) por Mario Esperanza, el 04-11-2026 y el 25-12-2026. Se basa en `serializeDocument`
+ * de `src/browserExt/inject/remoteTranslate.js` de zotero/zotero-connectors (commit e942336).
  * Cambios: no lleva las cookies de la página ni toca sus casillas; tiene un límite de tamaño; además responde las
- * peticiones HTTP de los traductores a su mismo sitio (con `comun/pedir.js`); nombres en español.
+ * peticiones HTTP de los traductores a su mismo sitio (con `comun/pedir.js`); nombres en español. El 25-12-2026: dice con
+ * qué respondió el sitio al abrir la página.
  */
 
 /**
@@ -75,7 +76,12 @@
       html = htmlDeLaRaiz.slice(0, -cierre.length) + copia.outerHTML + document.body.outerHTML + cierre;
     }
     if (html.length > MAX_CARACTERES) return { error: 'muyGrande' };
-    return { html, url: document.location.href, tipoDeContenido: document.contentType };
+    return { html, url: document.location.href, tipoDeContenido: document.contentType, estado: respuestaDelSitio() };
+  }
+
+  /** Con qué respondió el sitio al abrir la página (200, 404…), o 0 si el navegador no lo dice. */
+  function respuestaDelSitio() {
+    return performance.getEntriesByType('navigation')[0]?.responseStatus || 0;
   }
 
   return serializar();

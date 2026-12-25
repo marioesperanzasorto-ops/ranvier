@@ -4,6 +4,9 @@
  * El puente en la biblioteca de Mielina (`src/contenido/puenteMielina.js`), con una ventana y un `chrome` falsos:
  * espera «mielina/lista», manda las referencias a la misma ventana y al mismo origen, y le pasa al fondo la respuesta.
  * Ignora los mensajes de otro origen o de otra ventana (un marco). Los datos son inventados.
+ *
+ * El 25-12-2026 (1.0.1) el puente pasó a pedir los envíos cuando la página está lista, no al cargar, y a mandarlos de uno
+ * en uno: había lugar para uno solo, y el segundo borraba al primero. Las tres pruebas que lo fijaban se corrigieron.
  */
 
 import test from 'node:test';
@@ -28,8 +31,8 @@ const esperar = () => new Promise((r) => setTimeout(r, 0));
 /** Los objetos del contexto del puente, como los de aquí (son de otro «realm»). */
 const deAqui = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 
-/** Carga el puente en una pestaña falsa. `envioAlCargar`: lo que responde el fondo a «ranvier/pedirEnvio». */
-function cargarPuente({ envioAlCargar = null } = {}) {
+/** Carga el puente en una pestaña falsa. `envios`: lo que responde el fondo a «ranvier/pedirEnvios». */
+function cargarPuente({ envios = [] } = {}) {
   const oyentes = [];
   const alPuente = [];
   const window = {
@@ -50,7 +53,7 @@ function cargarPuente({ envioAlCargar = null } = {}) {
       id: 'ranvier',
       sendMessage(mensaje) {
         alFondo.push(deAqui(mensaje));
-        return Promise.resolve(mensaje.tipo === 'ranvier/pedirEnvio' ? { envio: envioAlCargar } : { ok: true });
+        return Promise.resolve(mensaje.tipo === 'ranvier/pedirEnvios' ? { envios } : { ok: true });
       },
       onMessage: { addListener: (fn) => alPuente.push(fn) },
     },
@@ -75,19 +78,22 @@ function cargarPuente({ envioAlCargar = null } = {}) {
   };
 }
 
-test('al cargar, pide al fondo si hay un envío para esta pestaña', async () => {
+test('cuando la página está lista, no antes, pide al fondo los envíos que haya', async () => {
   const puente = cargarPuente();
   await esperar();
-  assert.deepEqual(puente.alFondo, [{ tipo: 'ranvier/pedirEnvio' }]);
+  assert.deepEqual(puente.alFondo, []);
+  puente.deLaPagina({ tipo: 'mielina/lista', version: 1 });
+  assert.deepEqual(puente.alFondo, [{ tipo: 'ranvier/pedirEnvios' }]);
 });
 
 test('no manda nada hasta que la página avisa que está lista; entonces, el mensaje del contrato', async () => {
-  const puente = cargarPuente();
+  const puente = cargarPuente({ envios: [ENVIO] });
   const respuesta = puente.delFondo({ tipo: 'ranvier/entregar', envio: ENVIO });
   assert.deepEqual(respuesta, { recibido: true, vistaLista: false });
   assert.equal(puente.referenciasPublicadas().length, 0);
 
   puente.deLaPagina({ tipo: 'mielina/lista', version: 1 });
+  await esperar();
   const publicadas = puente.referenciasPublicadas();
   assert.equal(publicadas.length, 1);
   assert.equal(publicadas[0].origen, ORIGEN);
@@ -107,12 +113,23 @@ test('si la página ya estaba lista, manda al instante', () => {
   assert.equal(puente.referenciasPublicadas().length, 1);
 });
 
-test('el envío que pidió al cargar se manda cuando la página está lista', async () => {
-  const puente = cargarPuente({ envioAlCargar: ENVIO });
-  await esperar();
-  assert.equal(puente.referenciasPublicadas().length, 0);
+test('varios envíos: de uno en uno y en orden; cada respuesta es la del que se mandó', async () => {
+  const otro = (n) => ({ ...ENVIO, id: `envio-${n}`, pagina: `https://revista.ejemplo.edu/articulo/${n}` });
+  const puente = cargarPuente({ envios: [otro(1), otro(2)] });
   puente.deLaPagina({ tipo: 'mielina/lista', version: 1 });
-  assert.equal(puente.referenciasPublicadas().length, 1);
+  await esperar();
+  puente.delFondo({ tipo: 'ranvier/entregar', envio: otro(3) });
+  puente.delFondo({ tipo: 'ranvier/entregar', envio: otro(2) }); // El mismo otra vez no se repite
+  const paginas = () => puente.referenciasPublicadas().map((p) => p.datos.pagina.at(-1)).join('');
+  assert.equal(paginas(), '1');
+  puente.deLaPagina({ tipo: 'mielina/recibidas', version: 1, guardadas: 1, yaEstaban: 0, omitidas: 0 });
+  assert.equal(paginas(), '12');
+  puente.deLaPagina({ tipo: 'mielina/recibidas', version: 1, cancelado: true });
+  assert.equal(paginas(), '123');
+  puente.deLaPagina({ tipo: 'mielina/recibidas', version: 1, guardadas: 0, yaEstaban: 1, omitidas: 0 });
+  assert.deepEqual(puente.alFondo.filter((m) => m.tipo === 'ranvier/recibidas').map((m) => [m.id, m.resultado.guardadas ?? 'cancelado']),
+    [['envio-1', 1], ['envio-2', 'cancelado'], ['envio-3', 0]]);
+  assert.equal(paginas(), '123');
 });
 
 test('le pasa al fondo la respuesta de Mielina, una sola vez', async () => {
@@ -131,7 +148,10 @@ test('también pasa «cancelado»', () => {
   puente.deLaPagina({ tipo: 'mielina/lista', version: 1 });
   puente.delFondo({ tipo: 'ranvier/entregar', envio: ENVIO });
   puente.deLaPagina({ tipo: 'mielina/recibidas', version: 1, cancelado: true });
-  assert.deepEqual(puente.alFondo.at(-1), { tipo: 'ranvier/recibidas', id: 'envio-1', resultado: { cancelado: true } });
+  assert.deepEqual(puente.alFondo.slice(1), [
+    { tipo: 'ranvier/mostrado', id: 'envio-1' },
+    { tipo: 'ranvier/recibidas', id: 'envio-1', resultado: { cancelado: true } },
+  ]);
 });
 
 test('una respuesta sin envío no se pasa al fondo', () => {

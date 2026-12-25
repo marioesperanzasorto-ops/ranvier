@@ -7,19 +7,21 @@
 
 /**
  * La entrega a Mielina (`docs/contrato-del-recolector.md`). Se enfoca una pestaña de la biblioteca que ya esté abierta
- * (con el puente vivo: `contenido/puenteMielina.js`) o se abre una nueva. El envío queda guardado en la sesión del
- * navegador (`chrome.storage.session`, que se borra al cerrarlo) hasta que Mielina responde, para que una pestaña
- * nueva (o una que se recarga) lo pida al cargar. La respuesta se muestra en la insignia del botón.
+ * (con el puente vivo: `contenido/puenteMielina.js`) o se abre una nueva. La respuesta se muestra en la insignia del botón.
+ *
+ * Los envíos esperan en una fila, en la sesión del navegador (`chrome.storage.session`, que se borra al cerrarlo), hasta
+ * que Mielina responde. Los recibe la primera biblioteca que esté lista, aunque no sea la que se abrió para ellos: el
+ * estudiante puede tener que entrar con su cuenta, cerrar esa pestaña o mandar otra referencia mientras tanto (hasta la
+ * 1.0.0 había lugar para uno solo, atado a su pestaña, y la segunda referencia se perdía).
  */
 
 import '../comun/contrato.js';
 import { MIELINA, MIELINAS } from '../comun/config.js';
+import { ponerInsignia } from './insignia.js';
 
-const CLAVE = 'envioPendiente';
-/** Lo que espera un envío a que Mielina lo pida. */
-const VIGENCIA = 15 * 60e3;
-/** Lo que dura la insignia con la respuesta. */
-const DURACION_DE_LA_INSIGNIA = 60e3;
+const CLAVE = 'envios';
+/** Lo que espera un envío a que Mielina lo reciba: da tiempo a crear la cuenta y elegir un plan. */
+const VIGENCIA = 60 * 60e3;
 
 const C = globalThis.RanvierContrato;
 
@@ -28,27 +30,42 @@ export function patronesDeLaBiblioteca(mielinas = MIELINAS) {
   return mielinas.map((origen) => `${origen}${C.RUTA_DE_LA_BIBLIOTECA}*`);
 }
 
-async function leerPendiente() {
-  const { [CLAVE]: pendiente } = await chrome.storage.session.get(CLAVE);
-  if (!pendiente) return null;
-  if (Date.now() - pendiente.creado > VIGENCIA) {
-    await chrome.storage.session.remove(CLAVE);
-    return null;
-  }
-  return pendiente;
+/** Los cambios de la fila van de uno en uno: dos clics seguidos no se pisan. */
+let turno = Promise.resolve();
+
+/** Cambia la fila: `cambio` recibe los envíos vigentes, los modifica y devuelve lo que haga falta. */
+function enLaFila(cambio) {
+  const resultado = turno.then(async () => {
+    const guardados = (await chrome.storage.session.get(CLAVE))[CLAVE] || [];
+    const envios = guardados.filter((e) => Date.now() - e.creado <= VIGENCIA);
+    const devuelto = await cambio(envios);
+    await chrome.storage.session.set({ [CLAVE]: envios });
+    return devuelto;
+  });
+  turno = resultado.catch(() => {});
+  return resultado;
 }
 
-const guardarPendiente = (pendiente) => chrome.storage.session.set({ [CLAVE]: pendiente });
+const actualizar = (id, datos) => enLaFila((envios) => {
+  const suyo = envios.find((e) => e.envio.id === id);
+  if (suyo) Object.assign(suyo, datos);
+});
 
 async function enfocar(pestana) {
   await chrome.tabs.update(pestana.id, { active: true });
   await chrome.windows.update(pestana.windowId, { focused: true }).catch(() => {});
 }
 
+/** Si la pestaña que recibió un envío sigue en la biblioteca. */
+async function sigueEnLaBiblioteca(pestanaId) {
+  const pestana = await chrome.tabs.get(pestanaId).catch(() => null);
+  return MIELINAS.some((origen) => String(pestana?.url || '').startsWith(`${origen}${C.RUTA_DE_LA_BIBLIOTECA}`));
+}
+
 /**
  * Entrega las referencias a Mielina.
  * @param {{ referencias: object[], pagina?: string, pestanaOrigen?: number }} datos
- * @returns {Promise<{ pestana: number, nueva: boolean }>}
+ * @returns {Promise<{ pestana: number, nueva: boolean, lista: boolean }>} `lista`: si la biblioteca ya las está mostrando.
  */
 export async function entregar({ referencias, pagina, pestanaOrigen }) {
   const revision = C.revisarEnvio(referencias, pagina);
@@ -58,14 +75,16 @@ export async function entregar({ referencias, pagina, pestanaOrigen }) {
     throw error;
   }
   const envio = { id: crypto.randomUUID(), referencias, pagina: C.paginaValida(pagina) };
-  const base = { envio, pestanaOrigen: pestanaOrigen ?? null, creado: Date.now() };
+  await enLaFila((envios) => {
+    envios.push({ envio, pestana: null, entregado: false, mostrado: false, pestanaOrigen: pestanaOrigen ?? null, creado: Date.now() });
+  });
 
   // 1. Una pestaña de la biblioteca ya abierta: primero la de la misma ventana, después la usada más reciente
   let ventanaDeOrigen = null;
   if (pestanaOrigen != null) ventanaDeOrigen = (await chrome.tabs.get(pestanaOrigen).catch(() => null))?.windowId ?? null;
   const abiertas = await chrome.tabs.query({ url: patronesDeLaBiblioteca() });
   abiertas.sort((a, b) => (b.windowId === ventanaDeOrigen) - (a.windowId === ventanaDeOrigen) || (b.lastAccessed || 0) - (a.lastAccessed || 0));
-  for (const pestana of abiertas) {
+  for (const pestana of abiertas.filter((p) => !p.discarded)) {
     let respuesta = null;
     try {
       respuesta = await chrome.tabs.sendMessage(pestana.id, { tipo: 'ranvier/entregar', envio }, { frameId: 0 });
@@ -73,26 +92,56 @@ export async function entregar({ referencias, pagina, pestanaOrigen }) {
       // Sin puente: la pestaña se abrió antes de instalar (o actualizar) Ranvier
     }
     if (respuesta?.recibido) {
-      await guardarPendiente({ ...base, pestana: pestana.id });
+      const lista = Boolean(respuesta.vistaLista);
+      await actualizar(envio.id, { pestana: pestana.id, entregado: lista });
       await enfocar(pestana);
-      return { pestana: pestana.id, nueva: false };
+      return { pestana: pestana.id, nueva: false, lista };
     }
   }
 
-  // 2. Una pestaña nueva, que pide el envío al cargar
-  await guardarPendiente({ ...base, pestana: null });
+  // 2. Una que el navegador descargó para ahorrar memoria: al enfocarla se carga otra vez, y pide el envío
+  const dormida = abiertas.find((p) => p.discarded);
+  if (dormida) {
+    await actualizar(envio.id, { pestana: dormida.id });
+    await enfocar(dormida);
+    return { pestana: dormida.id, nueva: false, lista: false };
+  }
+
+  // 3. Una pestaña nueva, que pide el envío cuando está lista
   const nueva = await chrome.tabs.create({ url: `${MIELINA}${C.RUTA_DE_LA_BIBLIOTECA}`, active: true });
-  await guardarPendiente({ ...base, pestana: nueva.id });
+  await enLaFila((envios) => {
+    const suyo = envios.find((e) => e.envio.id === envio.id);
+    if (suyo && suyo.pestana === null) suyo.pestana = nueva.id;
+  });
   await chrome.windows.update(nueva.windowId, { focused: true }).catch(() => {});
-  return { pestana: nueva.id, nueva: true };
+  return { pestana: nueva.id, nueva: true, lista: false };
 }
 
-/** El puente de una pestaña de la biblioteca pide, al cargar, si hay un envío para ella. */
-export async function envioParaPestana(pestanaId) {
-  const pendiente = await leerPendiente();
-  if (!pendiente) return null;
-  if (pendiente.pestana === pestanaId || pendiente.pestana === null) return pendiente.envio;
-  return null;
+/** La página de Mielina ya tiene este envío delante del estudiante. */
+export const marcarMostrado = (id) => actualizar(id, { mostrado: true });
+
+/**
+ * Una biblioteca avisó que está lista y pide lo que haya: los envíos que ya eran suyos y los que nadie ha mostrado. Desde
+ * ese momento son de ella. Uno que el estudiante ya vio, y cerró su pestaña sin contestar, no vuelve a salir.
+ * @returns {Promise<object[]>}
+ */
+export function enviosParaPestana(pestanaId) {
+  return enLaFila(async (envios) => {
+    const suyos = [];
+    for (const e of [...envios]) {
+      if (e.pestana !== pestanaId && e.entregado) {
+        if (await sigueEnLaBiblioteca(e.pestana)) continue;
+        if (e.mostrado) {
+          envios.splice(envios.indexOf(e), 1);
+          continue;
+        }
+      }
+      e.pestana = pestanaId;
+      e.entregado = true;
+      suyos.push(e.envio);
+    }
+    return suyos;
+  });
 }
 
 /** El texto de la insignia y su descripción, según lo que respondió Mielina. */
@@ -111,36 +160,20 @@ export function insigniaDelResultado(resultado) {
   };
 }
 
-async function mostrarInsignia(resultado, pestanas) {
-  const { texto, titulo, exito } = insigniaDelResultado(resultado);
-  const tituloNormal = chrome.runtime.getManifest().action.default_title;
-  for (const tabId of pestanas) {
-    await chrome.action.setBadgeBackgroundColor({ tabId, color: exito ? '#F0BC5E' : '#A39887' }).catch(() => {});
-    await chrome.action.setBadgeTextColor({ tabId, color: '#1E160A' }).catch(() => {});
-    await chrome.action.setBadgeText({ tabId, text: texto }).catch(() => {});
-    await chrome.action.setTitle({ tabId, title: `${titulo} ${tituloNormal}.` }).catch(() => {});
-  }
-  setTimeout(() => {
-    for (const tabId of pestanas) {
-      chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
-      chrome.action.setTitle({ tabId, title: tituloNormal }).catch(() => {});
-    }
-  }, DURACION_DE_LA_INSIGNIA);
-}
-
 /**
- * Mielina respondió (`mielina/recibidas`, por el puente). Se olvida el envío y se muestra la respuesta en la insignia,
- * en la pestaña de Mielina y en la de la página que se leyó.
- * @returns {Promise<object|null>} La respuesta, si era la de este envío.
+ * Mielina respondió (`mielina/recibidas`, por el puente). El envío sale de la fila y la respuesta se muestra en la
+ * insignia, en la pestaña de Mielina y en la de la página que se leyó.
+ * @returns {Promise<object|null>} La respuesta, si era la de un envío que esperaba.
  */
 export async function alResponderMielina({ id, resultado }, pestanaDeMielina) {
-  const pendiente = await leerPendiente();
-  if (!pendiente || pendiente.envio.id !== id) return null;
   const limpio = C.leerRecibidas({ tipo: 'mielina/recibidas', version: C.VERSION, ...resultado });
   if (!limpio) return null;
-  await chrome.storage.session.remove(CLAVE);
-  await chrome.storage.session.set({ ultimaRespuesta: { ...limpio, cuando: Date.now() } });
-  const pestanas = [pestanaDeMielina, pendiente.pestanaOrigen].filter((p) => Number.isInteger(p));
-  await mostrarInsignia(limpio, [...new Set(pestanas)]);
+  const suyo = await enLaFila((envios) => {
+    const i = envios.findIndex((e) => e.envio.id === id);
+    return i < 0 ? null : envios.splice(i, 1)[0];
+  });
+  if (!suyo) return null;
+  const pestanas = [pestanaDeMielina, suyo.pestanaOrigen].filter((p) => Number.isInteger(p));
+  await ponerInsignia([...new Set(pestanas)], insigniaDelResultado(limpio));
   return limpio;
 }

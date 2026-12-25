@@ -228,7 +228,7 @@ a:focus-visible {
   outline-offset: 2px;
 }
 
-#error-titulo {
+#error-titulo.alerta {
   color: var(--alerta);
 }
 

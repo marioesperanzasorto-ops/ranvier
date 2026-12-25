@@ -53,6 +53,21 @@ function commitDe(carpeta) {
   }
 }
 
+/**
+ * El esquema de Zotero (los tipos de referencia y su equivalencia en CSL) tiene que ser el que piden sus utilidades, que lo
+ * anotan como un submódulo suyo. Hasta la 1.0.0 era uno de 2021, y las referencias de los tipos que no conocía (preprints,
+ * conjuntos de datos, normas) se perdían.
+ * @param {string} [usado] El commit del esquema que va en el paquete.
+ */
+export function revisarEsquema(usado = commitDe(path.join(VENDOR, 'zotero-schema'))) {
+  const declarado = execFileSync('git', ['-C', path.join(VENDOR, 'utilities'), 'ls-tree', 'HEAD', 'resource/schema/global'], { encoding: 'utf8' })
+    .split(/\s+/)[2];
+  if (declarado !== usado) {
+    throw new Error(`El esquema de vendor/zotero-schema (${usado}) no es el que piden las utilidades de Zotero (${declarado}): `
+      + `git -C vendor/zotero-schema checkout ${declarado}`);
+  }
+}
+
 /** Los traductores del submódulo: sus datos y su archivo. Se dejan fuera los que solo exportan. */
 export async function leerTraductores(carpeta = path.join(VENDOR, 'translators')) {
   const traductores = [];
@@ -98,6 +113,7 @@ function origenValido(origen) {
  * @returns {Promise<string>} La carpeta.
  */
 export async function compilar({ desarrollo = false, mielina, salida } = {}) {
+  revisarEsquema();
   const deDesarrollo = desarrollo ? origenValido(mielina || MIELINA_DE_DESARROLLO) : null;
   const carpeta = path.resolve(RAIZ, salida || (desarrollo ? 'dist-desarrollo' : 'dist'));
   await rm(carpeta, { recursive: true, force: true });

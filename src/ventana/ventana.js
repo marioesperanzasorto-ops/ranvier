@@ -7,67 +7,27 @@
 
 /**
  * La ventana del botón. Al abrirse (el clic del estudiante), le pide al fondo que lea la pestaña activa y muestra cada
- * paso. Si la página es una lista, el estudiante elige aquí; si falta el permiso de sitios, se le pide aquí. El texto
- * de la página nunca entra como HTML: solo con `textContent`.
+ * paso. Si la página es una lista, el estudiante elige aquí; si falta el permiso de sitios, se le pide aquí. Si se cierra
+ * a mitad, el fondo sigue solo; al abrirla otra vez en la misma página, muestra cómo va. El texto de la página nunca entra
+ * como HTML: solo con `textContent`.
  */
 
 import { PERMISO_DE_SITIOS, REPOSITORIO } from '../comun/config.js';
+import { explicarError } from '../comun/errores.js';
 
 const $ = (id) => document.getElementById(id);
 
 const ESTADOS = {
   leyendo: 'Leyendo la página…',
+  cargando: 'Esperando a que la página termine de cargar…',
   buscando: 'Buscando la referencia…',
   traduciendo: 'Sacando los datos de la referencia…',
   abriendoMielina: 'Abriendo tu biblioteca de Mielina…',
 };
 
-/** Cada error: su título, su explicación y, si hay, una nota y lo que se puede hacer. */
-const ERRORES = {
-  noSePuedeLeer: {
-    titulo: 'No puedo leer esta página',
-    texto: 'Ranvier no lee las páginas del navegador, las de la tienda de extensiones ni los archivos de tu computadora.',
-  },
-  paginaMuyGrande: {
-    titulo: 'La página es demasiado grande',
-    texto: 'Abre la página de una sola referencia y vuelve a hacer clic en Ranvier.',
-  },
-  sinReferencias: {
-    titulo: 'No encontré una referencia aquí',
-    texto: 'Abre la página del artículo, del libro o de la noticia (no el PDF) y vuelve a hacer clic en Ranvier.',
-  },
-  ningunaElegida: {
-    titulo: 'No elegiste ninguna referencia',
-    texto: 'No se mandó nada a Mielina.',
-  },
-  faltaPermiso: {
-    titulo: 'Falta un permiso',
-    texto: 'Esta página trae los datos de la referencia de otro sitio ({sitio}). Para leerlos, Ranvier necesita permiso '
-      + 'para entrar en otros sitios, solo cuando haces clic en él. Se pide una sola vez.',
-    nota: 'Si esta ventana se cierra al dar el permiso, vuelve a hacer clic en Ranvier.',
-    permiso: true,
-  },
-  ninguna: {
-    titulo: 'No hay nada que mandar',
-    texto: 'No encontré ninguna referencia para mandar a Mielina.',
-  },
-  demasiadas: {
-    titulo: 'Son demasiadas referencias',
-    texto: 'Mielina recibe hasta 200 de una vez. Elige menos.',
-  },
-  muyGrande: {
-    titulo: 'Es demasiado para mandar',
-    texto: 'Las referencias pasan del tamaño que Mielina recibe de una vez. Elige menos.',
-  },
-  falloAlTraducir: {
-    titulo: 'Algo falló al leer la referencia',
-    texto: 'Vuelve a intentarlo. Si sigue fallando, puede que la página haya cambiado su forma.',
-    reintentar: true,
-  },
-};
-
 let puerto = null;
-let pestana = null;
+/** La pestaña que se lee: `{ pestana, url }`. */
+let pagina = null;
 let latido = null;
 
 function mostrar(seccion) {
@@ -79,33 +39,34 @@ function mostrarEstado(estado) {
   mostrar('estado');
 }
 
-function plural(n, uno, varios) {
-  return n === 1 ? uno : varios;
-}
-
-function mostrarEnviado({ cuantas, nueva }) {
+/** `lista`: si la biblioteca ya la está mostrando; si no, puede que el estudiante tenga que entrar con su cuenta. */
+function mostrarEnviado({ cuantas, nueva, lista }) {
+  const una = cuantas === 1;
   $('listo-titulo').textContent = 'Listo';
-  const que = cuantas === 1 ? 'la referencia' : `las ${cuantas} referencias`;
-  const donde = nueva ? 'Abrí tu biblioteca de Mielina' : 'Te llevé a tu biblioteca de Mielina';
-  $('listo-texto').textContent = `${donde}. Revisa ${que} antes de guardar${plural(cuantas, 'la', 'las')}: nada se guarda sin que lo confirmes.`;
+  $('listo-texto').textContent = lista
+    ? `Te llevé a tu biblioteca de Mielina. Revisa ${una ? 'la referencia antes de guardarla' : `las ${cuantas} referencias antes de guardarlas`}: `
+      + 'nada se guarda sin que lo confirmes.'
+    : `${nueva ? 'Abrí tu biblioteca de Mielina' : 'Te llevé a tu biblioteca de Mielina'}. Si te pide entrar, entra ahí mismo: `
+      + `${una ? 'la referencia te espera' : `las ${cuantas} referencias te esperan`} una hora.`;
   mostrar('listo');
 }
 
 function mostrarError(datos) {
-  const error = ERRORES[datos.codigo] || ERRORES.falloAlTraducir;
-  $('error-titulo').textContent = error.titulo;
-  $('error-texto').textContent = error.texto.replace('{sitio}', datos.sitio || 'otro sitio');
-  const nota = error.nota || (datos.codigo === 'falloAlTraducir' && datos.detalle ? `Detalle: ${datos.detalle}` : '');
+  const { titulo, texto, nota, permiso, reintentar } = explicarError(datos);
+  $('error-titulo').textContent = titulo;
+  // Pedir un permiso no es un error: el título va como los demás
+  $('error-titulo').classList.toggle('alerta', !permiso);
+  $('error-texto').textContent = texto;
   $('error-nota').textContent = nota;
   $('error-nota').hidden = !nota;
   const hayReferencias = Array.isArray(datos.referencias) && datos.referencias.length > 0;
-  $('dar-permiso').hidden = !error.permiso;
-  $('mandar-igual').hidden = !(error.permiso && hayReferencias);
-  $('reintentar').hidden = !error.reintentar;
-  $('error-botones').hidden = !(error.permiso || error.reintentar);
+  $('dar-permiso').hidden = !permiso;
+  $('mandar-igual').hidden = !(permiso && hayReferencias);
+  $('reintentar').hidden = !reintentar;
+  $('error-botones').hidden = !(permiso || reintentar);
   $('dar-permiso').onclick = () => darPermiso();
   $('mandar-igual').onclick = () => {
-    conectar().postMessage({ tipo: 'mandar', pestana, referencias: datos.referencias, pagina: datos.pagina });
+    conectar().postMessage({ tipo: 'mandar', ...pagina, referencias: datos.referencias, pagina: datos.pagina });
   };
   $('reintentar').onclick = () => leer();
   mostrar('error');
@@ -177,11 +138,11 @@ function conectar() {
 
 function leer() {
   mostrarEstado('leyendo');
-  conectar().postMessage({ tipo: 'leer', pestana });
+  conectar().postMessage({ tipo: 'leer', ...pagina });
 }
 
 async function darPermiso() {
-  // Se pide en el clic: el navegador muestra su propia pregunta
+  // Se pide en el clic: el navegador muestra su propia pregunta. Si eso cierra la ventana, el fondo sigue solo
   const concedido = await chrome.permissions.request(PERMISO_DE_SITIOS);
   if (concedido) leer();
 }
@@ -193,7 +154,7 @@ async function iniciar() {
     mostrarError({ codigo: 'noSePuedeLeer' });
     return;
   }
-  pestana = activa.id;
+  pagina = { pestana: activa.id, url: activa.url };
   leer();
 }
 

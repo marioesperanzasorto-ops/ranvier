@@ -28,6 +28,18 @@ const RIS = [
   '',
 ].join('\r\n');
 
+/** Un conjunto de datos: su tipo no estaba en el esquema de Zotero de la 1.0.0, y se perdía. */
+const RIS_DE_DATOS = RIS.replace('TY  - BOOK', 'TY  - DATA').replace('Agua y comunidad en los valles altos', 'Lluvias medidas a mano');
+
+/** Los datos de un artículo, en `citation_*`, y una página que los trae al abrirse o los añade después de cargar. */
+const CITA = { citation_title: 'Los caminos del agua', citation_author: 'Rivas, Tomás', citation_publication_date: '2023', citation_journal_title: 'Boletín Inventado de Ecología' };
+const METAS = Object.entries(CITA).map(([n, c]) => `<meta name="${n}" content="${c}">`).join('');
+const paginaDe = (cabeza, cuerpo = '') => `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">${cabeza}</head><body>${cuerpo}</body></html>`;
+const LENTA = paginaDe('', `<p>Cargando…</p><script>addEventListener('load', () => setTimeout(() => {
+  for (const [name, content] of Object.entries(${JSON.stringify(CITA)})) document.head.append(Object.assign(document.createElement('meta'), { name, content }));
+  document.title = 'Los caminos del agua';
+}, 900));</script>`);
+
 const FORMATOS = '<?xml version="1.0" encoding="UTF-8"?>\n<formats id="libro-7">'
   + '<format name="ris" type="application/x-research-info-systems" docs="http://www.refman.com/support/risformat_intro.asp"/>'
   + '</formats>';
@@ -50,10 +62,12 @@ window.addEventListener('message', (evento) => {
   const respuesta = MODO === 'cancelar'
     ? { tipo: 'mielina/recibidas', version: 1, cancelado: true }
     : { tipo: 'mielina/recibidas', version: 1, guardadas: datos.referencias.length, yaEstaban: 0, omitidas: 0 };
-  setTimeout(() => window.postMessage(respuesta, window.location.origin), 50);
+  // «a-mano»: el estudiante tarda en confirmar; la prueba llama a responder()
+  if (MODO === 'a-mano') window.responder = () => window.postMessage(respuesta, window.location.origin);
+  else setTimeout(() => window.postMessage(respuesta, window.location.origin), 50);
 });
-// Como Mielina: avisa que está lista cuando ya leyó la biblioteca, un momento después de cargar
-setTimeout(() => window.postMessage({ tipo: 'mielina/lista', version: 1 }, window.location.origin), 150);
+// Como Mielina: avisa que está lista cuando ya leyó la biblioteca, un momento después de cargar. Sin haber entrado, no
+if (MODO !== 'sin-sesion') setTimeout(() => window.postMessage({ tipo: 'mielina/lista', version: 1 }, window.location.origin), 150);
 `;
 }
 
@@ -61,10 +75,10 @@ function escuchar(servidor, host) {
   return new Promise((resolver) => servidor.listen(0, host, () => resolver(servidor.address().port)));
 }
 
-function responderUnapi(url, respuesta) {
+function responderUnapi(url, respuesta, ris = RIS) {
   const conFormato = url.searchParams.get('format');
   respuesta.writeHead(200, { 'Content-Type': conFormato ? 'application/x-research-info-systems; charset=utf-8' : 'application/xml; charset=utf-8' });
-  respuesta.end(conFormato ? RIS : FORMATOS);
+  respuesta.end(conFormato ? ris : FORMATOS);
 }
 
 export async function iniciarServidores() {
@@ -86,11 +100,24 @@ export async function iniciarServidores() {
       responderUnapi(url, respuesta);
       return;
     }
-    if (url.pathname === '/unapi-de-otro-sitio.html') {
-      const html = (await readFile(path.join(PAGINAS, 'unapi.html'), 'utf8'))
-        .replace('href="/unapi"', `href="http://127.0.0.1:${puertoDelOtro}/unapi"`);
-      respuesta.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      respuesta.end(html);
+    if (url.pathname === '/unapi-datos') {
+      responderUnapi(url, respuesta, RIS_DE_DATOS);
+      return;
+    }
+    // Las páginas que se arman aquí: el mismo unAPI en otro lado, una que carga despacio y una que no existe
+    const otroSitio = `href="http://127.0.0.1:${puertoDelOtro}/unapi"`;
+    const conUnapi = async (href, cabeza = '') => (await readFile(path.join(PAGINAS, 'unapi.html'), 'utf8')).replace('href="/unapi"', href).replace('<head>', `<head>${cabeza}`);
+    const armadas = {
+      '/unapi-de-otro-sitio.html': () => conUnapi(otroSitio),
+      '/unapi-de-otro-sitio-con-cita.html': () => conUnapi(otroSitio, METAS),
+      '/datos.html': () => conUnapi('href="/unapi-datos"'),
+      '/lenta.html': () => LENTA,
+      '/otro-articulo.html': () => paginaDe(METAS),
+      '/no-existe.html': () => paginaDe('<title>Página no encontrada</title>', '<h1>404</h1>'),
+    };
+    if (Object.hasOwn(armadas, url.pathname)) {
+      respuesta.writeHead(url.pathname === '/no-existe.html' ? 404 : 200, { 'Content-Type': 'text/html; charset=utf-8' });
+      respuesta.end(await armadas[url.pathname]());
       return;
     }
     const nombre = path.basename(url.pathname);
